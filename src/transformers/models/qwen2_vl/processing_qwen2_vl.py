@@ -32,9 +32,18 @@ logger = logging.get_logger(__name__)
 class Qwen2VLProcessor(ProcessorMixin):
     return_mm_token_type_ids = True
 
-    def __init__(self, image_processor=None, tokenizer=None, video_processor=None, chat_template=None, **kwargs):
+    def __init__(
+        self,
+        image_processor=None,
+        tokenizer=None,
+        video_processor=None,
+        audio_processor=None,
+        chat_template=None,
+        **kwargs,
+    ):
         self.image_token = "<|image_pad|>" if not hasattr(tokenizer, "image_token") else tokenizer.image_token
         self.video_token = "<|video_pad|>" if not hasattr(tokenizer, "video_token") else tokenizer.video_token
+        self.audio_token = "<|audio_pad|>" if not hasattr(tokenizer, "audio_token") else tokenizer.audio_token
         self.image_token_id = (
             tokenizer.image_token_id
             if getattr(tokenizer, "image_token_id", None)
@@ -45,7 +54,12 @@ class Qwen2VLProcessor(ProcessorMixin):
             if getattr(tokenizer, "video_token_id", None)
             else tokenizer.convert_tokens_to_ids(self.video_token)
         )
-        super().__init__(image_processor, tokenizer, video_processor, chat_template=chat_template)
+        self.audio_token_id = (
+            tokenizer.audio_token_id
+            if getattr(tokenizer, "audio_token_id", None)
+            else tokenizer.convert_tokens_to_ids(self.audio_token)
+        )
+        super().__init__(image_processor, tokenizer, video_processor, audio_processor, chat_template=chat_template)
 
     def replace_image_token(self, image_inputs: dict, image_idx: int, **kwargs) -> str:
         merge_length = self.image_processor.merge_size**2
@@ -56,6 +70,13 @@ class Qwen2VLProcessor(ProcessorMixin):
         merge_length = self.video_processor.merge_size**2
         num_video_tokens = video_inputs["video_grid_thw"][video_idx].prod() // merge_length
         return self.video_token * num_video_tokens
+
+    def replace_audio_token(self, audio_inputs: dict, audio_idx: int, **kwargs) -> str:
+        """Expand one audio placeholder to the number of encoder positions for its clip."""
+        num_audio_tokens = audio_inputs["audio_lengths"][audio_idx]
+        if hasattr(num_audio_tokens, "item"):
+            num_audio_tokens = num_audio_tokens.item()
+        return self.audio_token * int(num_audio_tokens)
 
     def _get_num_multimodal_tokens(self, image_sizes=None, video_sizes=None, **kwargs):
         """
@@ -112,7 +133,7 @@ class Qwen2VLProcessor(ProcessorMixin):
                 Whether or not to remove special tokens in the output. Argument passed to the tokenizer's `batch_decode` method.
             clean_up_tokenization_spaces (`bool`, *optional*, defaults to `False`):
                 Whether or not to clean up the tokenization spaces. Argument passed to the tokenizer's `batch_decode` method.
-            **kwargs:
+            **kwargs`:
                 Additional arguments to be passed to the tokenizer's `batch_decode method`.
 
         Returns:

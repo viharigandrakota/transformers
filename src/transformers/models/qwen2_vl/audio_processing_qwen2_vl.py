@@ -65,6 +65,11 @@ class Qwen2VLAudioProcessor(SequenceFeatureExtractor):
             padding_value=padding_value,
         )
 
+    def to_dict(self):
+        output = super().to_dict()
+        output.pop("_whisper_feature_extractor", None)
+        return output
+
     def fetch_audio(self, audio_url_or_urls, sampling_rate: int | None = None):
         """Decode audio inputs and normalize tuple inputs to the processor's sample rate."""
         target_sampling_rate = sampling_rate or self.sampling_rate

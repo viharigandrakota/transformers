@@ -135,22 +135,6 @@ class Qwen2VLTextConfig(PreTrainedConfig):
 
 @auto_docstring(checkpoint="Qwen/Qwen2-VL-7B-Instruct")
 @strict
-class Qwen2VLAudioConfig(Qwen2VLConfig):
-    model_type = "qwen2_vl_audio"
-
-    sub_configs_defaults = {
-        **Qwen2VLConfig.sub_configs_defaults,
-        "audio_config": WhisperConfig,
-    }
-
-    audio_config: WhisperConfig | dict | None = None
-
-    audio_start_token_id: int | None = 151657
-    audio_pad_token_id: int | None = 151658
-    audio_end_token_id: int | None = 151659
-    
-@auto_docstring(checkpoint="Qwen/Qwen2-VL-7B-Instruct")
-@strict
 class Qwen2VLConfig(PreTrainedConfig):
     r"""
     Example:
@@ -203,7 +187,22 @@ class Qwen2VLConfig(PreTrainedConfig):
         if not self.tie_word_embeddings and getattr(self.text_config, "tie_word_embeddings", False):
             self.tie_word_embeddings = True
 
+@auto_docstring(checkpoint="Qwen/Qwen2-VL-7B-Instruct")
+@strict
+class Qwen2VLAudioConfig(Qwen2VLConfig):
+    model_type = "qwen2_vl_audio"
 
+    sub_configs_defaults = {
+        **Qwen2VLConfig.sub_configs_defaults,
+        "audio_config": WhisperConfig,
+    }
+
+    audio_config: WhisperConfig | dict | None = None
+
+    audio_start_token_id: int | None = 151657
+    audio_pad_token_id: int | None = 151658
+    audio_end_token_id: int | None = 151659
+    
 __all__ = [
     "Qwen2VLConfig",
     "Qwen2VLAudioConfig",

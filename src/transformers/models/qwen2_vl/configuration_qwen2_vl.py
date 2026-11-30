@@ -20,6 +20,7 @@ from huggingface_hub.dataclasses import strict
 from ...configuration_utils import PreTrainedConfig
 from ...modeling_rope_utils import RopeParameters
 from ...utils import auto_docstring
+from ..whisper.configuration_whisper import WhisperConfig
 
 
 @auto_docstring(checkpoint="Qwen/Qwen2-VL-7B-Instruct")
@@ -132,7 +133,22 @@ class Qwen2VLTextConfig(PreTrainedConfig):
         self.standardize_rope_params()
         return kwargs
 
+@auto_docstring(checkpoint="Qwen/Qwen2-VL-7B-Instruct")
+@strict
+class Qwen2VLAudioConfig(Qwen2VLConfig):
+    model_type = "qwen2_vl_audio"
 
+    sub_configs_defaults = {
+        **Qwen2VLConfig.sub_configs_defaults,
+        "audio_config": WhisperConfig,
+    }
+
+    audio_config: WhisperConfig | dict | None = None
+
+    audio_start_token_id: int | None = 151657
+    audio_pad_token_id: int | None = 151658
+    audio_end_token_id: int | None = 151659
+    
 @auto_docstring(checkpoint="Qwen/Qwen2-VL-7B-Instruct")
 @strict
 class Qwen2VLConfig(PreTrainedConfig):
@@ -188,4 +204,9 @@ class Qwen2VLConfig(PreTrainedConfig):
             self.tie_word_embeddings = True
 
 
-__all__ = ["Qwen2VLConfig", "Qwen2VLTextConfig", "Qwen2VLVisionConfig"]
+__all__ = [
+    "Qwen2VLConfig",
+    "Qwen2VLAudioConfig",
+    "Qwen2VLTextConfig",
+    "Qwen2VLVisionConfig",
+]

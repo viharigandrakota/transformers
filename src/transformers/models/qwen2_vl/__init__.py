@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from .modeling_qwen2_vl import *
     from .processing_qwen2_vl import *
     from .video_processing_qwen2_vl import *
+    from .audio_processing_qwen2_vl import *
 else:
     import sys
 

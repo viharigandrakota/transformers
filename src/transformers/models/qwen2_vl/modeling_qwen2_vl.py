@@ -57,7 +57,8 @@ from ...utils.generic import (
 )
 from ...utils.output_capturing import capture_outputs
 from ...vision_utils import get_vision_attention_seqlens, get_vision_position_ids
-from .configuration_qwen2_vl import Qwen2VLConfig, Qwen2VLTextConfig, Qwen2VLVisionConfig
+from ..whisper.modeling_whisper import WhisperEncoder
+from .configuration_qwen2_vl import Qwen2VLConfig, Qwen2VLAudioConfig, Qwen2VLTextConfig, Qwen2VLVisionConfig
 
 
 logger = logging.get_logger(__name__)
@@ -1372,6 +1373,94 @@ class Qwen2VLForConditionalGeneration(Qwen2VLPreTrainedModel, GenerationMixin):
         position_ids = torch.cat([text_positions, vision_positions], dim=0)
 
         return position_ids
+        
+class Qwen2VLAudioForConditionalGeneration(Qwen2VLForConditionalGeneration):
+    config_class = Qwen2VLAudioConfig
 
+    def __init__(self, config: Qwen2VLAudioConfig):
+        super().__init__(config)
 
-__all__ = ["Qwen2VLForConditionalGeneration", "Qwen2VLModel", "Qwen2VLPreTrainedModel", "Qwen2VLTextModel"]
+        if config.audio_config is None:
+            raise ValueError("config.audio_config must contain the Whisper configuration.")
+
+        self.audio_encoder = WhisperEncoder(config.audio_config)
+        self.audio_projector = nn.Linear(
+            config.audio_config.d_model,
+            config.text_config.hidden_size,
+        )
+
+    def forward(
+        self,
+        input_features: torch.Tensor | None = None,
+        audio_lengths: torch.LongTensor | None = None,
+        audio_chunk_lengths: torch.LongTensor | None = None,
+        audio_chunk_to_audio: torch.LongTensor | None = None,
+        audio_chunk_counts: torch.LongTensor | None = None,
+        **kwargs,
+    ):
+        input_ids = kwargs.get("input_ids")
+        inputs_embeds = kwargs.pop("inputs_embeds", None)
+
+        if input_features is not None:
+            if input_ids is None:
+                raise ValueError("input_ids are required when audio features are provided.")
+            if audio_chunk_lengths is None:
+                raise ValueError("audio_chunk_lengths are required with input_features.")
+
+            # Start with Qwen's text embeddings, including the audio-pad positions.
+            if inputs_embeds is None:
+                inputs_embeds = self.model.get_input_embeddings()(input_ids)
+
+            # Whisper expects padded 30-second Mel chunks.
+            encoder_parameter = next(self.audio_encoder.parameters())
+            input_features = input_features.to(
+                device=encoder_parameter.device,
+                dtype=encoder_parameter.dtype,
+            )
+            audio_hidden = self.audio_encoder(input_features=input_features).last_hidden_state
+
+            # Project Whisper's hidden width to Qwen's hidden width.
+            projector_parameter = self.audio_projector.weight
+            audio_hidden = audio_hidden.to(
+                device=projector_parameter.device,
+                dtype=projector_parameter.dtype,
+            )
+            audio_hidden = self.audio_projector(audio_hidden)
+
+            # Exclude the encoder positions that came from Mel padding.
+            valid_lengths = torch.as_tensor(audio_chunk_lengths).flatten().tolist()
+            if len(valid_lengths) != audio_hidden.shape[0]:
+                raise ValueError(
+                    "There must be one audio_chunk_length value per audio chunk."
+                )
+
+            # Assumes chunk order matches audio-placeholder order in input_ids.
+            valid_audio_embeds = torch.cat(
+                [audio_hidden[i, : int(length)] for i, length in enumerate(valid_lengths)],
+                dim=0,
+            )
+
+            audio_mask = input_ids == self.config.audio_pad_token_id
+            num_placeholders = int(audio_mask.sum().item())
+
+            if num_placeholders != valid_audio_embeds.shape[0]:
+                raise ValueError(
+                    f"Found {num_placeholders} audio placeholders, but Whisper produced "
+                    f"{valid_audio_embeds.shape[0]} valid audio embeddings."
+                )
+
+            valid_audio_embeds = valid_audio_embeds.to(
+                device=inputs_embeds.device,
+                dtype=inputs_embeds.dtype,
+            )
+            expanded_audio_mask = audio_mask.unsqueeze(-1).expand_as(inputs_embeds)
+            inputs_embeds = inputs_embeds.masked_scatter(
+                expanded_audio_mask,
+                valid_audio_embeds.reshape(-1),
+            )
+
+        # The parent forward sends these embeddings and the image/video inputs
+        # through Qwen's existing path, then applies the LM head.
+        return super().forward(inputs_embeds=inputs_embeds, **kwargs)
+
+__all__ = ["Qwen2VLForConditionalGeneration", "Qwen2VLAudioForConditionalGeneration", "Qwen2VLModel", "Qwen2VLPreTrainedModel", "Qwen2VLTextModel"]

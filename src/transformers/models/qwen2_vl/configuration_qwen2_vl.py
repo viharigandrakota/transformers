@@ -190,6 +190,17 @@ class Qwen2VLConfig(PreTrainedConfig):
 @auto_docstring(checkpoint="Qwen/Qwen2-VL-7B-Instruct")
 @strict
 class Qwen2VLAudioConfig(Qwen2VLConfig):
+    r"""
+    Configuration for Qwen2-VL with audio input.
+
+    Args:
+        audio_start_token_id (`int`, *optional*, defaults to 151657):
+            Token ID marking the start of an audio segment.
+        audio_pad_token_id (`int`, *optional*, defaults to 151658):
+            Token ID used for audio positions in the input sequence.
+        audio_end_token_id (`int`, *optional*, defaults to 151659):
+            Token ID marking the end of an audio segment.
+    """
     model_type = "qwen2_vl_audio"
 
     sub_configs_defaults = {

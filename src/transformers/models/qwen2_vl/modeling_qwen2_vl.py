@@ -1381,7 +1381,9 @@ class Qwen2VLAudioForConditionalGeneration(Qwen2VLForConditionalGeneration):
         super().__init__(config)
 
         if config.audio_config is None:
-            raise ValueError("config.audio_config must contain the Whisper configuration.")
+            raise ValueError(
+                "config.audio_config must contain the Whisper configuration."
+            )
 
         self.audio_encoder = WhisperEncoder(config.audio_config)
         self.audio_projector = nn.Linear(
@@ -1391,6 +1393,13 @@ class Qwen2VLAudioForConditionalGeneration(Qwen2VLForConditionalGeneration):
 
     def forward(
         self,
+        input_ids: torch.LongTensor | None = None,
+        inputs_embeds: torch.FloatTensor | None = None,
+        pixel_values: torch.Tensor | None = None,
+        pixel_values_videos: torch.Tensor | None = None,
+        image_grid_thw: torch.LongTensor | None = None,
+        video_grid_thw: torch.LongTensor | None = None,
+        mm_token_type_ids: torch.IntTensor | None = None,
         input_features: torch.Tensor | None = None,
         audio_lengths: torch.LongTensor | None = None,
         audio_chunk_lengths: torch.LongTensor | None = None,
@@ -1398,26 +1407,33 @@ class Qwen2VLAudioForConditionalGeneration(Qwen2VLForConditionalGeneration):
         audio_chunk_counts: torch.LongTensor | None = None,
         **kwargs,
     ):
-        input_ids = kwargs.get("input_ids")
-        inputs_embeds = kwargs.pop("inputs_embeds", None)
+        audio_mask = None
+        if input_ids is not None:
+            audio_mask = input_ids == self.config.audio_pad_token_id
 
-        if input_features is not None:
-            if input_ids is None:
-                raise ValueError("input_ids are required when audio features are provided.")
+        has_audio_placeholders = (
+            audio_mask is not None and bool(audio_mask.any())
+        )
+
+        if input_features is not None and has_audio_placeholders:
             if audio_chunk_lengths is None:
-                raise ValueError("audio_chunk_lengths are required with input_features.")
+                raise ValueError(
+                    "audio_chunk_lengths are required with input_features."
+                )
 
-            # Start with Qwen's text embeddings, including the audio-pad positions.
+            # Embed the prompt so the audio-pad positions can be replaced.
             if inputs_embeds is None:
                 inputs_embeds = self.model.get_input_embeddings()(input_ids)
 
             # Whisper expects padded 30-second Mel chunks.
             encoder_parameter = next(self.audio_encoder.parameters())
-            input_features = input_features.to(
+            features = input_features.to(
                 device=encoder_parameter.device,
                 dtype=encoder_parameter.dtype,
             )
-            audio_hidden = self.audio_encoder(input_features=input_features).last_hidden_state
+            audio_hidden = self.audio_encoder(
+                input_features=features
+            ).last_hidden_state
 
             # Project Whisper's hidden width to Qwen's hidden width.
             projector_parameter = self.audio_projector.weight
@@ -1427,40 +1443,55 @@ class Qwen2VLAudioForConditionalGeneration(Qwen2VLForConditionalGeneration):
             )
             audio_hidden = self.audio_projector(audio_hidden)
 
-            # Exclude the encoder positions that came from Mel padding.
-            valid_lengths = torch.as_tensor(audio_chunk_lengths).flatten().tolist()
+            # Remove encoder positions corresponding to Mel padding.
+            valid_lengths = torch.as_tensor(
+                audio_chunk_lengths
+            ).flatten().tolist()
+
             if len(valid_lengths) != audio_hidden.shape[0]:
                 raise ValueError(
                     "There must be one audio_chunk_length value per audio chunk."
                 )
 
-            # Assumes chunk order matches audio-placeholder order in input_ids.
             valid_audio_embeds = torch.cat(
-                [audio_hidden[i, : int(length)] for i, length in enumerate(valid_lengths)],
+                [
+                    audio_hidden[i, : int(length)]
+                    for i, length in enumerate(valid_lengths)
+                ],
                 dim=0,
             )
 
-            audio_mask = input_ids == self.config.audio_pad_token_id
             num_placeholders = int(audio_mask.sum().item())
-
             if num_placeholders != valid_audio_embeds.shape[0]:
                 raise ValueError(
-                    f"Found {num_placeholders} audio placeholders, but Whisper produced "
-                    f"{valid_audio_embeds.shape[0]} valid audio embeddings."
+                    f"Found {num_placeholders} audio placeholders, but Whisper "
+                    f"produced {valid_audio_embeds.shape[0]} valid audio embeddings."
                 )
 
             valid_audio_embeds = valid_audio_embeds.to(
                 device=inputs_embeds.device,
                 dtype=inputs_embeds.dtype,
             )
-            expanded_audio_mask = audio_mask.unsqueeze(-1).expand_as(inputs_embeds)
             inputs_embeds = inputs_embeds.masked_scatter(
-                expanded_audio_mask,
+                audio_mask.unsqueeze(-1).expand_as(inputs_embeds),
                 valid_audio_embeds.reshape(-1),
             )
 
-        # The parent forward sends these embeddings and the image/video inputs
-        # through Qwen's existing path, then applies the LM head.
-        return super().forward(inputs_embeds=inputs_embeds, **kwargs)
+        # If input_features remain during cached decoding, the current input_ids
+        # have no audio-pad placeholders. The audio is already in the KV cache.
+
+        # Forward text, image, and video inputs through Qwen2-VL's original path.
+        parent_kwargs = dict(kwargs)
+        parent_kwargs.update(
+            input_ids=input_ids,
+            inputs_embeds=inputs_embeds,
+            pixel_values=pixel_values,
+            pixel_values_videos=pixel_values_videos,
+            image_grid_thw=image_grid_thw,
+            video_grid_thw=video_grid_thw,
+            mm_token_type_ids=mm_token_type_ids,
+        )
+
+        return super().forward(**parent_kwargs)
 
 __all__ = ["Qwen2VLForConditionalGeneration", "Qwen2VLAudioForConditionalGeneration", "Qwen2VLModel", "Qwen2VLPreTrainedModel", "Qwen2VLTextModel"]

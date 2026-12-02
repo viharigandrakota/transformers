@@ -1393,63 +1393,75 @@ class Qwen2VLAudioForConditionalGeneration(Qwen2VLForConditionalGeneration):
 
     @classmethod
     def from_pretrained(cls, *args, **kwargs):
+        # Map the original Qwen2-VL checkpoint's language-model keys to the
+        # nested names used by the current Qwen2-VL model.
         default_mapping = {
             r"^model\.(?!visual\.|language_model\.)": r"model.language_model."
         }
-        key_mapping = {**default_mapping, **(kwargs.pop("key_mapping", None) or {})}
+        key_mapping = {
+            **default_mapping,
+            **(kwargs.pop("key_mapping", None) or {}),
+        }
         return super().from_pretrained(*args, key_mapping=key_mapping, **kwargs)
 
+    @can_return_tuple
+    @deprecate_kwarg("past_key_values", "5.40.0", new_name="cache")
     def forward(
         self,
+        # Keep the parent Qwen2VLForConditionalGeneration arguments.
         input_ids: torch.LongTensor | None = None,
+        attention_mask: torch.Tensor | None = None,
+        position_ids: torch.LongTensor | None = None,
+        cache: Cache | None = None,
         inputs_embeds: torch.FloatTensor | None = None,
+        labels: torch.LongTensor | None = None,
+        use_cache: bool | None = None,
         pixel_values: torch.Tensor | None = None,
         pixel_values_videos: torch.Tensor | None = None,
         image_grid_thw: torch.LongTensor | None = None,
         video_grid_thw: torch.LongTensor | None = None,
         mm_token_type_ids: torch.IntTensor | None = None,
+        # Add audio arguments.
         input_features: torch.Tensor | None = None,
         audio_lengths: torch.LongTensor | None = None,
         audio_chunk_lengths: torch.LongTensor | None = None,
         audio_chunk_to_audio: torch.LongTensor | None = None,
         audio_chunk_counts: torch.LongTensor | None = None,
+        # Keep the remaining parent arguments.
+        logits_to_keep: int | torch.Tensor = 0,
+        mm_encoder_outputs: dict | None = None,
         **kwargs,
     ):
         audio_mask = None
         if input_ids is not None:
             audio_mask = input_ids == self.config.audio_pad_token_id
 
-        has_audio_placeholders = (
-            audio_mask is not None and bool(audio_mask.any())
-        )
+        has_audio_placeholders = audio_mask is not None and bool(audio_mask.any())
 
+        # On the initial prompt pass, encode audio and replace its placeholder
+        # embeddings. During cached decoding, the current input_ids contain only
+        # newly generated text tokens, so there are no audio placeholders to replace.
         if input_features is not None and has_audio_placeholders:
             if audio_chunk_lengths is None:
                 raise ValueError(
                     "audio_chunk_lengths are required with input_features."
                 )
 
-            # Embed the prompt so the audio-pad positions can be replaced.
             if inputs_embeds is None:
                 inputs_embeds = self.model.get_input_embeddings()(input_ids)
 
-            # Whisper expects padded 30-second Mel chunks.
+            # Let Accelerate place inputs on the audio encoder's execution device.
             encoder_parameter = next(self.audio_encoder.parameters())
-            features = input_features.to(
-                dtype=encoder_parameter.dtype,
-            )
+            features = input_features.to(dtype=encoder_parameter.dtype)
             audio_hidden = self.audio_encoder(
                 input_features=features
             ).last_hidden_state
 
-            # Project Whisper's hidden width to Qwen's hidden width.
+            # Project Whisper's output width to Qwen's hidden size.
             projector_parameter = self.audio_projector.weight
-            audio_hidden = audio_hidden.to(
-                dtype=projector_parameter.dtype,
-            )
+            audio_hidden = audio_hidden.to(dtype=projector_parameter.dtype)
             audio_hidden = self.audio_projector(audio_hidden)
 
-            # Remove encoder positions corresponding to Mel padding.
             valid_lengths = torch.as_tensor(
                 audio_chunk_lengths
             ).flatten().tolist()
@@ -1483,21 +1495,23 @@ class Qwen2VLAudioForConditionalGeneration(Qwen2VLForConditionalGeneration):
                 valid_audio_embeds.reshape(-1),
             )
 
-        # If input_features remain during cached decoding, the current input_ids
-        # have no audio-pad placeholders. The audio is already in the KV cache.
-
-        # Forward text, image, and video inputs through Qwen2-VL's original path.
-        parent_kwargs = dict(kwargs)
-        parent_kwargs.update(
+        # Pass all standard Qwen text, cache, image, and video arguments through.
+        return super().forward(
             input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            cache=cache,
             inputs_embeds=inputs_embeds,
+            labels=labels,
+            use_cache=use_cache,
             pixel_values=pixel_values,
             pixel_values_videos=pixel_values_videos,
             image_grid_thw=image_grid_thw,
             video_grid_thw=video_grid_thw,
             mm_token_type_ids=mm_token_type_ids,
+            logits_to_keep=logits_to_keep,
+            mm_encoder_outputs=mm_encoder_outputs,
+            **kwargs,
         )
-
-        return super().forward(**parent_kwargs)
 
 __all__ = ["Qwen2VLForConditionalGeneration", "Qwen2VLAudioForConditionalGeneration", "Qwen2VLModel", "Qwen2VLPreTrainedModel", "Qwen2VLTextModel"]

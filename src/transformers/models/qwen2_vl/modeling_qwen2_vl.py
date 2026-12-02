@@ -1436,7 +1436,6 @@ class Qwen2VLAudioForConditionalGeneration(Qwen2VLForConditionalGeneration):
             # Whisper expects padded 30-second Mel chunks.
             encoder_parameter = next(self.audio_encoder.parameters())
             features = input_features.to(
-                device=encoder_parameter.device,
                 dtype=encoder_parameter.dtype,
             )
             audio_hidden = self.audio_encoder(
@@ -1446,7 +1445,6 @@ class Qwen2VLAudioForConditionalGeneration(Qwen2VLForConditionalGeneration):
             # Project Whisper's hidden width to Qwen's hidden width.
             projector_parameter = self.audio_projector.weight
             audio_hidden = audio_hidden.to(
-                device=projector_parameter.device,
                 dtype=projector_parameter.dtype,
             )
             audio_hidden = self.audio_projector(audio_hidden)

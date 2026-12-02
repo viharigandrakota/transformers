@@ -1391,6 +1391,14 @@ class Qwen2VLAudioForConditionalGeneration(Qwen2VLForConditionalGeneration):
             config.text_config.hidden_size,
         )
 
+    @classmethod
+    def from_pretrained(cls, *args, **kwargs):
+        default_mapping = {
+            r"^model\.(?!visual\.|language_model\.)": r"model.language_model."
+        }
+        key_mapping = {**default_mapping, **(kwargs.pop("key_mapping", None) or {})}
+        return super().from_pretrained(*args, key_mapping=key_mapping, **kwargs)
+
     def forward(
         self,
         input_ids: torch.LongTensor | None = None,
